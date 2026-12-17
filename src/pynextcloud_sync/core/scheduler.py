@@ -9,7 +9,10 @@ from gi.repository import GLib
 
 from pynextcloud_sync.core.exclusions import ExclusionMatcher
 from pynextcloud_sync.core.state import AppState, StateController
-from pynextcloud_sync.core.safety import SafetyAlert, SafetyGuard
+from pynextcloud_sync.core.safety import SafetyAlert, SafetyGuard, SafetyInspection
+from pynextcloud_sync.core.safety_review import (
+    ReviewAction, ReviewedRecovery, SafetyReviewError, SafetyReviewPlan,
+)
 from pynextcloud_sync.core.sync_run_marker import SyncRunMarker
 from pynextcloud_sync.core.triggers import CoalescingQueue, Trigger, manual_only
 from pynextcloud_sync.nextcloud.activity import ActivityEvent
@@ -58,7 +61,9 @@ class SyncScheduler:
         self._cooldown_source = 0
         self._preparing = False
         self._safety_checking = False
-        self._safety_bypass_once = False
+        self._review_in_progress = False
+        self._review_worker_active = False
+        self._review_cancel: threading.Event | None = None
         self.safety_alert: SafetyAlert | None = None
         self.safety_guard = SafetyGuard(config, logger)
         self.run_marker = SyncRunMarker()
@@ -89,7 +94,7 @@ class SyncScheduler:
 
     @property
     def busy(self) -> bool:
-        return self.engine.running or self._baseline_recording
+        return self.engine.running or self._baseline_recording or self._review_worker_active
 
     def authentication_restored(self) -> None:
         self._authentication_required = False
@@ -106,7 +111,7 @@ class SyncScheduler:
     def request(self, trigger: Trigger) -> None:
         if self._stopped or self._shutting_down:
             return
-        if self.safety_alert and not self._safety_bypass_once:
+        if self.safety_alert:
             self.queue.add(trigger)
             self.state.set(AppState.SAFETY_REVIEW, _("Safety review required"))
             self.logger.warning(
@@ -181,6 +186,7 @@ class SyncScheduler:
             or self._cooldown_source
             or self._preparing
             or self._safety_checking
+            or self.safety_alert
             or self.engine.running
         ):
             return
@@ -189,7 +195,8 @@ class SyncScheduler:
 
     def _start(self) -> bool:
         self._start_source = 0
-        if self._stopped or self._shutting_down or self._preparing or self.engine.running or not self.queue or not self.online:
+        if (self._stopped or self._shutting_down or self._preparing or self.safety_alert
+                or self.engine.running or not self.queue or not self.online):
             return GLib.SOURCE_REMOVE
         reasons = self.queue.take()
         if self.paused and Trigger.MANUAL not in reasons:
@@ -202,7 +209,7 @@ class SyncScheduler:
         reason_text = ", ".join(sorted(reason.value for reason in reasons))
         self.logger.info("Synchronization triggers: %s", reason_text)
         safety = self.config.data.get("safety")
-        if safety and safety.get("guard_enabled", True) and not self._safety_bypass_once:
+        if safety and safety.get("guard_enabled", True):
             attempt = SyncAttempt.start() if self.history else None
             if self.run_marker.pending_for(account):
                 self.logger.warning(
@@ -229,7 +236,6 @@ class SyncScheduler:
                 daemon=True,
             ).start()
             return GLib.SOURCE_REMOVE
-        self._safety_bypass_once = False
         self._prepare_sync(account, reasons)
         return GLib.SOURCE_REMOVE
 
@@ -296,54 +302,60 @@ class SyncScheduler:
                 )
                 return
             self._keyring_locked = False
-            self.logger.add_secret(password)
-            attempt = SyncAttempt.start() if self.history else None
-            sync = self.config.data["sync"]
-            matcher = ExclusionMatcher(
-                sync.get("exclude_patterns", []), sync.get("exclude_patterns_enabled", True)
-            )
-            exclude_path = matcher.write_nextcloudcmd_file(config_dir() / "excludes.lst")
-            try:
-                spec = build_command(
-                    account,
-                    sync,
-                    self.config.data["network"],
-                    password,
-                    exclude_path,
-                )
-            except NextcloudCmdMissingError as exc:
-                self.state.set(AppState.ERROR, str(exc))
-                self.logger.error(exc)
-                if self.history and attempt:
-                    self.history.record(attempt, "failed", reason=_("nextcloudcmd could not be started."))
-                return
-            safety = self.config.data.get("safety")
-            if safety and safety.get("guard_enabled", True):
-                try:
-                    self.run_marker.begin(account)
-                    self._run_marker_active = True
-                except OSError as exc:
-                    self.state.set(AppState.ERROR, _("Synchronization failed — view the log"))
-                    self.logger.error(
-                        "Synchronization blocked because the run marker could not be persisted: %s",
-                        exc,
-                    )
-                    if self.history and attempt:
-                        self.history.record(
-                            attempt, "failed",
-                            reason=_("The synchronization safety marker could not be saved."),
-                        )
-                    return
-            feedback_followup = self._feedback_followup_pending
-            self._feedback_followup_pending = False
-            self._active_attempt = attempt
-            self.state.set(AppState.SYNCING, _("Synchronizing files…"))
-            self.engine.run(
-                spec,
-                lambda result: self._finished(result, reasons, feedback_followup),
-            )
+            self._launch_sync(account, reasons, password)
 
         self.credentials.lookup(account["server_url"], account["login_name"], secret_ready)
+
+    def _launch_sync(
+        self, account: dict[str, Any], reasons: set[Trigger], password: str,
+    ) -> bool:
+        self.logger.add_secret(password)
+        attempt = SyncAttempt.start() if self.history else None
+        sync = self.config.data["sync"]
+        matcher = ExclusionMatcher(
+            sync.get("exclude_patterns", []), sync.get("exclude_patterns_enabled", True)
+        )
+        exclude_path = matcher.write_nextcloudcmd_file(config_dir() / "excludes.lst")
+        try:
+            spec = build_command(
+                account,
+                sync,
+                self.config.data["network"],
+                password,
+                exclude_path,
+            )
+        except NextcloudCmdMissingError as exc:
+            self.state.set(AppState.ERROR, str(exc))
+            self.logger.error(exc)
+            if self.history and attempt:
+                self.history.record(attempt, "failed", reason=_("nextcloudcmd could not be started."))
+            return False
+        safety = self.config.data.get("safety")
+        if safety and safety.get("guard_enabled", True):
+            try:
+                self.run_marker.begin(account)
+                self._run_marker_active = True
+            except OSError as exc:
+                self.state.set(AppState.ERROR, _("Synchronization failed — view the log"))
+                self.logger.error(
+                    "Synchronization blocked because the run marker could not be persisted: %s",
+                    exc,
+                )
+                if self.history and attempt:
+                    self.history.record(
+                        attempt, "failed",
+                        reason=_("The synchronization safety marker could not be saved."),
+                    )
+                return False
+        feedback_followup = self._feedback_followup_pending
+        self._feedback_followup_pending = False
+        self._active_attempt = attempt
+        self.state.set(AppState.SYNCING, _("Synchronizing files…"))
+        self.engine.run(
+            spec,
+            lambda result: self._finished(result, reasons, feedback_followup),
+        )
+        return True
 
     def _finished(
         self,
@@ -538,25 +550,176 @@ class SyncScheduler:
         else:
             self.state.set(AppState.IDLE_OK, _("Synchronized"))
 
-    def approve_safety_once(self) -> None:
-        if not self.safety_alert or not self.safety_alert.can_approve_once:
-            if self.safety_alert:
-                self.logger.warning(
-                    "Safety alert cannot be bypassed and requires protected recovery: %s",
-                    self.safety_alert.reason,
-                )
+    def apply_safety_review(
+        self, alert: SafetyAlert, decisions: dict[str, str | ReviewAction],
+        done: Callable[[str | None], None],
+    ) -> None:
+        """Acknowledge exactly the reviewed paths, then revalidate after recovery.
+
+        The guard is never bypassed, even for an all-delete review. Keep it
+        blocking every other trigger throughout credentials and recovery.
+        """
+        if (self._stopped or self._shutting_down or self._review_in_progress
+                or self._preparing or self.engine.running or self.safety_alert is not alert):
+            done(_("The review is no longer available. Open the current review again."))
             return
+        try:
+            plan = SafetyReviewPlan.create(alert, decisions)
+        except SafetyReviewError as exc:
+            done(str(exc))
+            return
+        if not self.online:
+            done(_("Waiting for a network connection"))
+            return
+        account = dict(self.config.data.get("account") or {})
+        network = dict(self.config.data.get("network") or {})
+        sync = self.config.data["sync"]
+        excludes = (bool(sync.get("exclude_patterns_enabled", True)), tuple(sync.get("exclude_patterns", ())))
+        if not account:
+            done(_("The review is no longer available. Open the current review again."))
+            return
+        cancelled = threading.Event()
+        self._review_in_progress = self._preparing = True
+        self._review_cancel = cancelled
+        self.state.set(AppState.SAFETY_REVIEW, _("Checking the reviewed files…"))
+
+        def secret_ready(password: str | None, error: Exception | None) -> None:
+            if self._stopped or self._shutting_down or self._review_cancel is not cancelled:
+                return
+            if error or not password:
+                self._review_in_progress = self._preparing = False
+                self._review_cancel = None
+                if isinstance(error, KeyringLockedError):
+                    self._keyring_locked = True
+                    message = _("Password keyring is locked")
+                else:
+                    message = _("Could not read the account credential")
+                self._set_idle_state()
+                done(message)
+                return
+            self._keyring_locked = False
+            self.logger.add_secret(password)
+            self._review_worker_active = True
+            if plan.restorations:
+                self.state.set(AppState.SAFETY_REVIEW, _("Restoring the reviewed files…"))
+
+            def worker() -> None:
+                inspection: SafetyInspection | None = None
+                failure: str | None = None
+                try:
+                    inspection = ReviewedRecovery(
+                        self.safety_guard, account, network, password, cancelled,
+                    ).apply(plan)
+                except Exception as exc:
+                    failure = str(exc) if isinstance(exc, SafetyReviewError) else _(
+                        "The reviewed files could not be restored safely. Synchronization remains paused."
+                    )
+                    self.logger.error("Reviewed safety operation failed: %s", exc)
+                    if not cancelled.is_set():
+                        try:
+                            inspection = self.safety_guard.inspect(review_all_missing=True)
+                        except Exception:
+                            inspection = None
+                GLib.idle_add(
+                    self._review_finished, alert, plan, account, network, excludes, password,
+                    inspection, failure, done, cancelled,
+                )
+
+            try:
+                threading.Thread(target=worker, name="pynextcloud-reviewed-recovery", daemon=True).start()
+            except RuntimeError:
+                self._review_worker_active = self._review_in_progress = self._preparing = False
+                self._review_cancel = None
+                self._set_idle_state()
+                done(_("The reviewed files could not be restored safely. Synchronization remains paused."))
+
+        try:
+            self.credentials.lookup(account["server_url"], account["login_name"], secret_ready)
+        except Exception:
+            self._review_in_progress = self._preparing = False
+            self._review_cancel = None
+            self._set_idle_state()
+            done(_("Could not read the account credential"))
+
+    def _review_finished(
+        self, alert: SafetyAlert, plan: SafetyReviewPlan, account: dict[str, Any],
+        network: dict[str, Any], excludes: tuple, password: str, inspection: SafetyInspection | None,
+        failure: str | None, done: Callable[[str | None], None], cancelled: threading.Event,
+    ) -> bool:
+        self._review_worker_active = self._review_in_progress = self._preparing = False
+        self._review_cancel = None
+        if self._stopped or self._shutting_down or cancelled.is_set():
+            return GLib.SOURCE_REMOVE
+        if failure is None:
+            try:
+                sync = self.config.data["sync"]
+                current_excludes = (bool(sync.get("exclude_patterns_enabled", True)), tuple(sync.get("exclude_patterns", ())))
+                if (self.safety_alert is not alert
+                        or self.config.data.get("account") != account
+                        or self.config.data.get("network", {}) != network
+                        or current_excludes != excludes
+                        or not self.config.data.get("safety", {}).get("guard_enabled", True)
+                        or not self.online or self._authentication_required or inspection is None):
+                    raise SafetyReviewError(_("The review is no longer available. Open the current review again."))
+                plan.validate(inspection, restored=True)
+            except SafetyReviewError as exc:
+                failure = str(exc)
+        if failure is not None:
+            self._retain_review_block(inspection)
+            done(failure)
+            return GLib.SOURCE_REMOVE
+
         self.logger.warning(
-            "The user approved one synchronization despite safety alert: %s",
-            self.safety_alert.reason,
+            "Reviewed safety decisions: %s approved deletions, %s restorations.",
+            len(plan.approvals), len(plan.restorations),
         )
         self.safety_alert = None
-        self.safety_history_id = None
-        self._safety_bypass_once = True
-        self.request(Trigger.MANUAL)
+        reasons = self.queue.take()
+        reasons.add(Trigger.MANUAL)
+        try:
+            started = self._launch_sync(account, reasons, password)
+        except Exception as exc:
+            self.logger.error("Could not start the reviewed synchronization: %s", exc)
+            started = False
+        if not started:
+            self.safety_alert = alert
+            self._retain_review_block(inspection)
+            done(_("The reviewed synchronization could not be started. Synchronization remains paused."))
+        else:
+            self.safety_history_id = None
+            done(None)
+        return GLib.SOURCE_REMOVE
+
+    def _retain_review_block(self, inspection: SafetyInspection | None) -> None:
+        # After a failed/changed review, keep the fresh list blocked even if
+        # it is below the normal mass-deletion threshold. No missing files
+        # means a manual pause, not automatic reconciliation after a failure.
+        if inspection is not None:
+            if inspection.alert is not None:
+                if inspection.alert != self.safety_alert:
+                    self.safety_alert = inspection.alert
+                    if self.on_safety_alert:
+                        self.on_safety_alert(inspection.alert)
+            elif not inspection.missing_paths:
+                self.safety_alert = None
+                self.user_paused = True
+                self.queue.clear()
+        self._set_idle_state()
+
+    def approve_safety_once(self) -> None:
+        # Compatibility for callers of the old collective approval.
+        # Route it through the same path-bound review, not a bypass.
+        alert = self.safety_alert
+        if alert and alert.can_approve_once:
+            self.apply_safety_review(
+                alert, dict.fromkeys(alert.missing_paths, ReviewAction.DELETE),
+                lambda error: self.logger.warning("Reviewed synchronization: %s", error) if error else None,
+            )
 
     def prepare_shutdown(self, *, cancel_sync: bool = False) -> None:
         self._shutting_down = True
+        if self._review_cancel is not None:
+            self._review_cancel.set()
         for attribute in ("_debounce_source", "_start_source", "_cooldown_source"):
             source = getattr(self, attribute)
             if source:

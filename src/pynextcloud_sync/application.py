@@ -28,6 +28,7 @@ from pynextcloud_sync.storage.remote_details import (
 )
 from pynextcloud_sync.ui.main_window import MainWindow
 from pynextcloud_sync.ui.reconnect import ReconnectWindow
+from pynextcloud_sync.ui.safety_review import SafetyReviewWindow
 from pynextcloud_sync.ui.bootstrap import BootstrapWindow
 from pynextcloud_sync.ui.settings import SettingsWindow
 from pynextcloud_sync.ui.setup import SetupWindow
@@ -61,6 +62,7 @@ class PyNextCloudApplication(Adw.Application):
         self.reconnect_window: ReconnectWindow | None = None
         self.setup_window: SetupWindow | None = None
         self.update_window: UpdateWindow | None = None
+        self.safety_review_window: SafetyReviewWindow | None = None
         self.tray: StatusNotifier | None = None
         self._update_window_presenter = MappedWindowPresenter(
             idle_add=GLib.idle_add,
@@ -326,6 +328,7 @@ class PyNextCloudApplication(Adw.Application):
             self.update_window = None
 
     def _enter_mandatory_update_mode(self, manifest: UpdateManifest) -> None:
+        self._close_safety_review()
         self._mandatory_update_manifest = manifest
         if self.tray:
             self.tray.stop()
@@ -689,37 +692,81 @@ class PyNextCloudApplication(Adw.Application):
             self.withdraw_notification("safety-review")
 
     def review_safety_alert(self, parent: Gtk.Window | None = None) -> None:
-        if not self.runtime or not self.runtime.scheduler.safety_alert:
+        if self._quit_requested or self._mandatory_update_manifest or not self.runtime or not self.runtime.scheduler.safety_alert:
             return
         alert = self.runtime.scheduler.safety_alert
-        examples = "\n".join(f"• {path}" for path in alert.missing_paths[:8])
-        body = _(alert.message)
-        if examples:
-            body += "\n\n" + examples
+        if self.safety_review_window:
+            if self.safety_review_window.alert is alert:
+                self.safety_review_window.present()
+                return
+            self._close_safety_review()
+        if alert.can_approve_once and alert.missing_paths and alert.review_token:
+            self.safety_review_window = SafetyReviewWindow(
+                self, alert, parent=parent or self.main_window,
+                on_apply=self._apply_safety_review, on_close=self._safety_review_closed,
+            )
+            self.safety_review_window.present()
+            return
+        # Structural failures are not deletion approvals. Keep the existing
+        # protected initialization/recovery path for them.
         dialog = Adw.AlertDialog(
             heading=_("Synchronization blocked for safety"),
-            body=body,
+            body=_(alert.message),
         )
         dialog.add_response("cancel", _("Keep Paused"))
         dialog.add_response("restore", _("Restore from Nextcloud"))
         dialog.set_response_appearance("restore", Adw.ResponseAppearance.SUGGESTED)
-        if alert.can_approve_once:
-            dialog.add_response("approve", _("Approve These Deletions Once"))
-            dialog.set_response_appearance("approve", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.choose(parent, None, self._safety_choice)
+        dialog.choose(parent or self.main_window, None, self._safety_choice)
+
+    def _apply_safety_review(self, window: SafetyReviewWindow, decisions: dict[str, str]) -> None:
+        runtime = self.runtime
+        if runtime is None:
+            window.finish(_("The review is no longer available. Open the current review again."))
+            return
+
+        def completed(error: str | None) -> None:
+            if self.safety_review_window is not window or self.runtime is not runtime:
+                return
+            window.finish(error)
+            if error is None:
+                self._safety_dialog_presenter.clear()
+                self.withdraw_notification("safety-review")
+                window.close()
+            elif runtime.scheduler.safety_alert is not window.alert:
+                parent = window.get_transient_for() or self.main_window
+                window.close()
+                if runtime.scheduler.safety_alert is not None:
+                    self.review_safety_alert(parent)
+                    if self.safety_review_window:
+                        self.safety_review_window.finish(error)
+                else:
+                    self.withdraw_notification("safety-review")
+                    dialog = Adw.AlertDialog(heading=_("Synchronization is paused"), body=error)
+                    dialog.add_response("ok", _("Close"))
+                    dialog.present(parent)
+
+        runtime.apply_safety_review(window.alert, decisions, completed)
+
+    def _safety_review_closed(self, window: SafetyReviewWindow) -> None:
+        if self.safety_review_window is window:
+            self.safety_review_window = None
+
+    def _close_safety_review(self) -> None:
+        if self.safety_review_window:
+            window = self.safety_review_window
+            self.safety_review_window = None
+            window.dispose_operation()
+            window.close()
 
     def _safety_choice(self, dialog: Adw.AlertDialog, result: Gio.AsyncResult) -> None:
         response = dialog.choose_finish(result)
-        if response == "approve" and self.runtime:
-            self._safety_dialog_presenter.clear()
-            self.withdraw_notification("safety-review")
-            self.runtime.approve_safety_once()
-        elif response == "restore":
+        if response == "restore" and self.runtime and not self._quit_requested and not self._mandatory_update_manifest:
             self._safety_dialog_presenter.clear()
             self.withdraw_notification("safety-review")
             self._start_safety_recovery()
 
     def _start_safety_recovery(self) -> None:
+        self._close_safety_review()
         if self.settings_window:
             self.settings_window.close()
             self.settings_window = None
@@ -748,6 +795,7 @@ class PyNextCloudApplication(Adw.Application):
             cancel_sync = True
         self._update_window_presenter.clear()
         self._safety_dialog_presenter.clear()
+        self._close_safety_review()
         self.update_checker.cancel()
         if self.bootstrap_window and self.bootstrap_window.request_exit():
             return
@@ -773,6 +821,7 @@ class PyNextCloudApplication(Adw.Application):
         if not account:
             return
         self._safety_dialog_presenter.clear()
+        self._close_safety_review()
         self.withdraw_notification("safety-review")
 
         if self.reconnect_window:
@@ -844,6 +893,7 @@ class PyNextCloudApplication(Adw.Application):
             self._shutdown_source = 0
         self._update_window_presenter.clear()
         self._safety_dialog_presenter.clear()
+        self._close_safety_review()
         self.update_checker.cancel()
         if self.bootstrap_window:
             self.bootstrap_window.dispose_operation()

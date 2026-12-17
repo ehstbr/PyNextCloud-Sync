@@ -342,5 +342,11 @@ class RuntimeController:
     def set_paused(self, paused: bool) -> None:
         self.scheduler.set_user_paused(paused)
 
+    def apply_safety_review(
+        self, alert: SafetyAlert, decisions: dict[str, str],
+        done: Callable[[str | None], None],
+    ) -> None:
+        self.scheduler.apply_safety_review(alert, decisions, done)
+
     def approve_safety_once(self) -> None:
         self.scheduler.approve_safety_once()

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -270,6 +272,81 @@ class SchedulerTests(unittest.TestCase):
         FakeGLib.run_source(FakeGLib.idle_add(scheduler._baseline_recorded, True))
         self.assertFalse(scheduler.busy)
         self.assertFalse(FakeGLib.callbacks)
+
+
+    def _review_fixture(self):
+        from pynextcloud_sync.core.safety import SafetyGuard, SafetyManifest, scan_inventory
+        from pynextcloud_sync.core.exclusions import ExclusionMatcher
+        from pynextcloud_sync.core.sync_run_marker import SyncRunMarker
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "mirror"
+        root.mkdir()
+        config = self._config()
+        config.data["account"]["local_root"] = str(root)
+        config.data["safety"] = {"guard_enabled": True, "deletion_count_threshold": 2,
+                                 "deletion_percent_threshold": 90}
+        for name in ("a.txt", "b.txt", "c.txt", "d.txt"):
+            (root / name).write_text(name)
+        (root / ".sync_fixture.db").touch()
+        manifest = SafetyManifest(base / "manifest.json")
+        manifest.save(config.data["account"], scan_inventory(root, ExclusionMatcher([])))
+        (root / "a.txt").unlink()
+        (root / "b.txt").unlink()
+        module = load_scheduler_module()
+        module.config_dir = lambda: base
+        credentials = FakeCredentials()
+        engine = FakeEngine()
+        scheduler = module.SyncScheduler(config, credentials, engine, StateController(), FakeLogger())
+        scheduler.safety_guard = SafetyGuard(config, FakeLogger(), manifest)
+        scheduler.run_marker = SyncRunMarker(base / "run.json")
+        scheduler.safety_alert = scheduler.safety_guard.check()
+        return scheduler, credentials, engine, root
+
+    def _finish_review_worker(self):
+        until = time.monotonic() + 3
+        while not FakeGLib.callbacks and time.monotonic() < until:
+            time.sleep(.005)
+        self.assertTrue(FakeGLib.callbacks, "review worker did not complete")
+        FakeGLib.run_source(next(iter(FakeGLib.callbacks)))
+
+    def test_review_rechecks_missing_set_after_credentials(self):
+        scheduler, credentials, engine, root = self._review_fixture()
+        alert = scheduler.safety_alert
+        errors = []
+        scheduler.apply_safety_review(alert, dict.fromkeys(alert.missing_paths, "delete"), errors.append)
+        scheduler.request(Trigger.REMOTE_INTERVAL)
+        self.assertEqual(len(credentials.callbacks), 1)
+        (root / "c.txt").unlink()
+        credentials.callbacks[0]("fixture-secret", None)
+        self._finish_review_worker()
+        self.assertEqual(engine.runs, [])
+        self.assertTrue(errors[0])
+        self.assertEqual(set(scheduler.safety_alert.missing_paths), {"a.txt", "b.txt", "c.txt"})
+
+    def test_review_approval_starts_one_normal_engine_run(self):
+        scheduler, credentials, engine, root = self._review_fixture()
+        alert = scheduler.safety_alert
+        errors = []
+        scheduler.apply_safety_review(alert, dict.fromkeys(alert.missing_paths, "delete"), errors.append)
+        credentials.callbacks[0]("fixture-secret", None)
+        self._finish_review_worker()
+        self.assertEqual(errors, [None])
+        self.assertIsNone(scheduler.safety_alert)
+        self.assertEqual(len(engine.runs), 1)
+        self.assertTrue(scheduler.safety_guard.review_marker.pending_for(scheduler.config.data["account"]))
+        self.assertTrue(scheduler.run_marker.pending_for(scheduler.config.data["account"]))
+
+    def test_shutdown_during_review_credential_lookup_does_not_launch(self):
+        scheduler, credentials, engine, root = self._review_fixture()
+        alert = scheduler.safety_alert
+        scheduler.apply_safety_review(alert, dict.fromkeys(alert.missing_paths, "delete"), lambda *_: None)
+        scheduler.prepare_shutdown(cancel_sync=True)
+        credentials.callbacks[0]("fixture-secret", None)
+        self.assertEqual(engine.runs, [])
+        self.assertFalse(scheduler.busy)
 
 
 if __name__ == "__main__":

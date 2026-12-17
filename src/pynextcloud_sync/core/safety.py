@@ -62,6 +62,7 @@ class SafetyAlert:
     missing_paths: tuple[str, ...] = ()
     previous_files: int = 0
     current_files: int = 0
+    review_token: str = ""
 
     @property
     def missing_count(self) -> int:
@@ -76,6 +77,15 @@ class SafetyAlert:
         """
 
         return self.reason in {"folder_emptied", "mass_local_deletion"}
+
+
+@dataclass(frozen=True)
+class SafetyInspection:
+    """Current baseline comparison, including changes below the normal threshold."""
+
+    alert: SafetyAlert | None = None
+    missing_paths: tuple[str, ...] = ()
+    review_token: str = ""
 
 
 def is_sync_database_name(name: str) -> bool:
@@ -254,6 +264,12 @@ class SafetyGuard:
         self.config = config
         self.logger = logger
         self.manifest = manifest or SafetyManifest()
+        # Preserve the stricter review requirement across a crash/restart,
+        # especially when a selective restore reduced the missing count.
+        from pynextcloud_sync.core.sync_run_marker import SyncRunMarker
+        self.review_marker = SyncRunMarker(
+            self.manifest.path.with_name(self.manifest.path.stem + "-review.json")
+        )
 
     def _matcher(self) -> ExclusionMatcher:
         sync = self.config.data["sync"]
@@ -262,96 +278,135 @@ class SafetyGuard:
             sync.get("exclude_patterns_enabled", True),
         )
 
-    def check(self) -> SafetyAlert | None:
+    def inspect(self, *, review_all_missing: bool = False) -> SafetyInspection:
         account = self.config.data.get("account")
         safety = self.config.data.get("safety", {})
         if not account or not safety.get("guard_enabled", True):
-            return None
+            if review_all_missing:
+                return SafetyInspection(SafetyAlert(
+                    "review_context_changed",
+                    _("The account or safety settings changed. Review the synchronization again."),
+                ))
+            return SafetyInspection()
         manifest = self.manifest.load()
         if manifest is None:
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "manifest_missing",
                 _("The safety baseline is missing. Review both sides before synchronizing."),
-            )
+            ))
         if manifest.get("account_fingerprint") != account_fingerprint(account):
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "account_changed",
                 _("The synchronized account or local folder changed since the last safe baseline."),
-            )
+            ))
 
         root = Path(account["local_root"]).expanduser().absolute()
         if not root.exists() or not root.is_dir():
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "folder_missing",
                 _("The local synchronization folder is missing or unavailable."),
                 previous_files=len(manifest.get("files", [])),
-            )
+            ))
 
         try:
             root_stat = root.stat()
         except OSError as exc:
-            return SafetyAlert("folder_unreadable", _("The local folder cannot be read: {error}").format(error=exc))
+            return SafetyInspection(SafetyAlert("folder_unreadable", _("The local folder cannot be read: {error}").format(error=exc)))
         expected_root_id = manifest.get("root_id")
         current_root_id = _read_root_id(root)
         if expected_root_id and current_root_id != expected_root_id:
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "folder_replaced",
                 _("The local synchronization folder appears to have been replaced or remounted."),
-            )
+            ))
         if not expected_root_id and (
             int(manifest.get("root_device", -1)) != int(root_stat.st_dev)
             or int(manifest.get("root_inode", -1)) != int(root_stat.st_ino)
         ):
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "folder_replaced",
                 _("The local synchronization folder identity changed since the last safe baseline."),
-            )
+            ))
 
-        snapshot = scan_inventory(root, self._matcher())
+        matcher = self._matcher()
+        snapshot = scan_inventory(root, matcher)
         if snapshot.errors:
-            return SafetyAlert(
+            return SafetyInspection(SafetyAlert(
                 "scan_failed",
                 _("Some local paths could not be read. Synchronization is blocked to avoid treating them as deleted."),
-            )
+            ))
 
         previous = set(str(path) for path in manifest.get("files", []))
         current = set(snapshot.files)
         missing = tuple(sorted(previous - current))
         previous_count = len(previous)
         current_count = len(current)
-        if previous_count and not current_count:
-            return SafetyAlert(
-                "folder_emptied",
-                _("A previously populated synchronization folder is now empty."),
-                missing,
-                previous_count,
-                current_count,
-            )
 
+        # A journal loss is a structural failure, even when the folder is empty.
+        # WAL/SHM files alone are not a synchronization database.
         expected_databases = tuple(manifest.get("sync_databases", []))
-        if expected_databases and not find_sync_databases(root):
-            return SafetyAlert(
+        expected_journals = {name for name in expected_databases if name.endswith(".db")}
+        current_journals = {
+            item.name for item in find_sync_databases(root) if item.name.endswith(".db")
+        }
+        if expected_journals and not expected_journals.issubset(current_journals):
+            return SafetyInspection(SafetyAlert(
                 "database_missing",
                 _("The Nextcloud synchronization state database disappeared unexpectedly."),
-                missing,
-                previous_count,
-                current_count,
-            )
+                missing, previous_count, current_count,
+            ), missing)
+        if expected_databases and not find_sync_databases(root):
+            return SafetyInspection(SafetyAlert(
+                "database_missing",
+                _("The Nextcloud synchronization state database disappeared unexpectedly."),
+                missing, previous_count, current_count,
+            ), missing)
 
-        count_limit = max(1, int(safety.get("deletion_count_threshold", 10)))
-        percent_limit = max(
-            1.0, min(100.0, float(safety.get("deletion_percent_threshold", 20)))
-        )
-        missing_percent = (len(missing) * 100.0 / previous_count) if previous_count else 0.0
-        if missing and (len(missing) >= count_limit or missing_percent >= percent_limit):
-            return SafetyAlert(
-                "mass_local_deletion",
-                _("An unusual number of local files disappeared and could be deleted from Nextcloud."),
-                missing,
-                previous_count,
-                current_count,
+        try:
+            current_root_stat = root.stat()
+            if (root_stat.st_dev, root_stat.st_ino) != (current_root_stat.st_dev, current_root_stat.st_ino):
+                raise OSError("Root changed during scan")
+        except OSError:
+            return SafetyInspection(SafetyAlert(
+                "folder_replaced",
+                _("The local synchronization folder appears to have been replaced or remounted."),
+            ))
+        token = hashlib.sha256(json.dumps(
+            [manifest, int(root_stat.st_dev), int(root_stat.st_ino),
+             matcher.enabled, matcher.patterns, safety.get("guard_enabled", True)],
+            ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        alert = None
+        if previous_count and not current_count:
+            alert = SafetyAlert(
+                "folder_emptied",
+                _("A previously populated synchronization folder is now empty."),
+                missing, previous_count, current_count, token,
             )
-        return None
+        else:
+            count_limit = max(1, int(safety.get("deletion_count_threshold", 10)))
+            percent_limit = max(
+                1.0, min(100.0, float(safety.get("deletion_percent_threshold", 20)))
+            )
+            missing_percent = (len(missing) * 100.0 / previous_count) if previous_count else 0.0
+            if missing and (review_all_missing or len(missing) >= count_limit
+                            or missing_percent >= percent_limit):
+                alert = SafetyAlert(
+                    "mass_local_deletion",
+                    _("An unusual number of local files disappeared and could be deleted from Nextcloud."),
+                    missing, previous_count, current_count, token,
+                )
+        return SafetyInspection(alert, missing, token)
+
+    def check(self) -> SafetyAlert | None:
+        account = self.config.data.get("account")
+        enabled = self.config.data.get("safety", {}).get("guard_enabled", True)
+        strict = bool(account and enabled and self.review_marker.pending_for(account))
+        alert = self.inspect(review_all_missing=strict).alert
+        if alert and alert.can_approve_once and account:
+            # Do not let an interrupted review fall back under the threshold.
+            self.review_marker.begin(account)
+        return alert
 
     def record_current(self) -> bool:
         account = self.config.data.get("account")
@@ -364,5 +419,9 @@ class SafetyGuard:
             )
             return False
         self.manifest.save(account, snapshot)
+        try:
+            self.review_marker.clear()
+        except OSError as exc:
+            self.logger.error("Could not clear the completed safety review marker: %s", exc)
         self.logger.info("Safety baseline updated with %s local files.", len(snapshot.files))
         return True

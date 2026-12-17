@@ -17,3 +17,5 @@ src/pynextcloud_sync/ui/settings.py
 src/pynextcloud_sync/ui/setup.py
 src/pynextcloud_sync/ui/tray.py
 src/pynextcloud_sync/ui/update_window.py
+src/pynextcloud_sync/core/safety_review.py
+src/pynextcloud_sync/ui/safety_review.py

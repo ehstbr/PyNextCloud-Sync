@@ -1,6 +1,6 @@
 project(
   'pynextcloud-sync',
-  version: '0.1.46',
+  version: '0.1.47',
   meson_version: '>= 1.0.0',
 )
 
@@ -25,6 +25,7 @@ python_sources = files(
   'src/pynextcloud_sync/core/runtime.py',
   'src/pynextcloud_sync/core/scheduler.py',
   'src/pynextcloud_sync/core/safety.py',
+  'src/pynextcloud_sync/core/safety_review.py',
   'src/pynextcloud_sync/core/state.py',
   'src/pynextcloud_sync/core/suspend.py',
   'src/pynextcloud_sync/core/sync_engine.py',
@@ -59,6 +60,7 @@ python_sources = files(
   'src/pynextcloud_sync/ui/log_view.py',
   'src/pynextcloud_sync/ui/main_window.py',
   'src/pynextcloud_sync/ui/reconnect.py',
+  'src/pynextcloud_sync/ui/safety_review.py',
   'src/pynextcloud_sync/ui/settings.py',
   'src/pynextcloud_sync/ui/setup.py',
   'src/pynextcloud_sync/ui/tray.py',
@@ -94,6 +96,7 @@ python.install_sources(
     'src/pynextcloud_sync/core/runtime.py',
     'src/pynextcloud_sync/core/scheduler.py',
     'src/pynextcloud_sync/core/safety.py',
+    'src/pynextcloud_sync/core/safety_review.py',
     'src/pynextcloud_sync/core/state.py',
     'src/pynextcloud_sync/core/suspend.py',
     'src/pynextcloud_sync/core/sync_engine.py',
@@ -146,6 +149,7 @@ python.install_sources(
     'src/pynextcloud_sync/ui/log_view.py',
     'src/pynextcloud_sync/ui/main_window.py',
     'src/pynextcloud_sync/ui/reconnect.py',
+    'src/pynextcloud_sync/ui/safety_review.py',
     'src/pynextcloud_sync/ui/settings.py',
     'src/pynextcloud_sync/ui/setup.py',
     'src/pynextcloud_sync/ui/tray.py',

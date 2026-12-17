@@ -4,6 +4,10 @@ import fnmatch
 from pathlib import Path
 
 
+# Private temporary files used when atomically restoring a reviewed file.
+# Always ignored by both the inventory and the official synchronization engine.
+RESTORE_TEMP_PATTERN = ".pynextcloud-sync-restore-*.part"
+
 DEFAULT_PATTERNS = (
     ".DS_Store",
     "Thumbs.db",
@@ -41,6 +45,8 @@ class ExclusionMatcher:
         self.patterns = tuple(validate_pattern(item) for item in patterns)
 
     def matches_name(self, name: str) -> bool:
+        if fnmatch.fnmatchcase(name, RESTORE_TEMP_PATTERN):
+            return True
         if not self.enabled:
             return False
         return any(fnmatch.fnmatchcase(name, pattern) for pattern in self.patterns)
@@ -49,11 +55,10 @@ class ExclusionMatcher:
         return self.matches_name(Path(path).name)
 
     def write_nextcloudcmd_file(self, destination: Path) -> Path | None:
-        if not self.enabled or not self.patterns:
-            return None
+        patterns = (*self.patterns, RESTORE_TEMP_PATTERN) if self.enabled else (RESTORE_TEMP_PATTERN,)
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = destination.with_suffix(destination.suffix + ".tmp")
-        temporary.write_text("\n".join(self.patterns) + "\n", encoding="utf-8")
+        temporary.write_text("\n".join(patterns) + "\n", encoding="utf-8")
         temporary.chmod(0o600)
         temporary.replace(destination)
         return destination

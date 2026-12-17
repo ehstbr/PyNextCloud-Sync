@@ -8,7 +8,7 @@ Os identificadores abaixo resumem a principal licença informada pelo projeto or
 
 ## Ícones incluídos na interface
 
-Os SVGs simbólicos do tema Adwaita, do projeto GNOME, são distribuídos aqui sob a LGPL-3.0. O ícone de link externo vem da Libadwaita, sob a LGPL-2.1 ou posterior. Os arquivos usam nomes próprios do PyNextCloud Sync. Em 23 de novembro de 2026, a EduhCommerce adaptou os SVGs do menu da bandeja para usar a cor do texto do KDE. Os créditos e os textos das licenças acompanham os ícones. [Tema Adwaita](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) · [Libadwaita](https://gitlab.gnome.org/GNOME/libadwaita) · [Ícones incluídos](src/pynextcloud_sync/icons)
+Os SVGs simbólicos do tema Adwaita, do projeto GNOME, são distribuídos aqui sob a LGPL-3.0. O ícone de link externo vem da Libadwaita, sob a LGPL-2.1 ou posterior. A janela de revisão também inclui ícones coloridos de pastas e tipos de arquivo do Adwaita, sob as licenças originais documentadas no arquivo de créditos do Adwaita incluído. Os arquivos usam nomes próprios do PyNextCloud Sync. Em 23 de novembro de 2026, a EduhCommerce adaptou os SVGs do menu da bandeja para usar a cor do texto do KDE. Os créditos e os textos das licenças acompanham os ícones. [Tema Adwaita](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) · [Libadwaita](https://gitlab.gnome.org/GNOME/libadwaita) · [Ícones incluídos](src/pynextcloud_sync/icons)
 
 ## Componentes principais de execução
 

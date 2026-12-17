@@ -249,10 +249,10 @@ class LifecycleContractTests(unittest.TestCase):
         self.assertIn('notification.add_button(_("Review Now"), "app.review-safety")', notify)
         self.assertIn("self._safety_dialog_presenter.queue", open_review)
         self.assertIn("self.review_safety_alert(parent)", queued_review)
-        self.assertGreaterEqual(
-            choose.count('self.withdraw_notification("safety-review")'),
-            2,
-        )
+        self.assertIn('self.withdraw_notification("safety-review")', choose)
+        apply = method_source(application, "PyNextCloudApplication", "_apply_safety_review")
+        self.assertIn('self.withdraw_notification("safety-review")', apply)
+        self.assertIn("runtime.apply_safety_review", apply)
 
     def test_reconnect_preserves_the_existing_account_and_safety_baseline(self) -> None:
         application = ROOT / "src" / "pynextcloud_sync" / "application.py"

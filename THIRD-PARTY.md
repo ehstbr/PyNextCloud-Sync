@@ -8,7 +8,7 @@ License identifiers below summarize the principal upstream license. Consult the 
 
 ## Bundled interface icons
 
-The symbolic SVGs from the GNOME Project's Adwaita icon theme are distributed here under LGPL-3.0. The external-link symbol comes from Libadwaita under LGPL-2.1-or-later. The icons use PyNextCloud Sync filenames. EduhCommerce adapted the tray menu SVGs to use KDE's text color on 2026-11-23. Attribution and license texts are included with the icons. [Adwaita icon theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) · [Libadwaita](https://gitlab.gnome.org/GNOME/libadwaita) · [Bundled icons](src/pynextcloud_sync/icons)
+The symbolic SVGs from the GNOME Project's Adwaita icon theme are distributed here under LGPL-3.0. The external-link symbol comes from Libadwaita under LGPL-2.1-or-later. The review window also includes the Adwaita full-color folder and MIME-type icons under the upstream licenses documented in the bundled Adwaita copyright file. The icons use PyNextCloud Sync filenames. EduhCommerce adapted the tray menu SVGs to use KDE's text color on 2026-11-23. Attribution and license texts are included with the icons. [Adwaita icon theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) · [Libadwaita](https://gitlab.gnome.org/GNOME/libadwaita) · [Bundled icons](src/pynextcloud_sync/icons)
 
 ## Core runtime
 

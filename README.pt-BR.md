@@ -13,7 +13,7 @@
     <a href="https://github.com/ehstbr/PyNextCloud-Sync/issues">Relatar um problema</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/versão-0.1.46-6557e8?style=flat-square" alt="Versão 0.1.46">
+    <img src="https://img.shields.io/badge/versão-0.1.47-6557e8?style=flat-square" alt="Versão 0.1.47">
     <img src="https://img.shields.io/badge/plataforma-Linux-f0c674?style=flat-square&logo=linux&logoColor=111" alt="Linux">
     <img src="https://img.shields.io/badge/desktop-GNOME-4a86cf?style=flat-square&logo=gnome&logoColor=white" alt="GNOME">
     <img src="https://img.shields.io/badge/GTK-4-4a86cf?style=flat-square&logo=gtk&logoColor=white" alt="GTK 4">
@@ -117,7 +117,7 @@ Baixe o `.deb` na [versão mais recente](https://github.com/ehstbr/PyNextCloud-S
 ```bash
 cd ~/Downloads
 sudo apt update
-sudo apt install ./pynextcloud-sync_0.1.46_all.deb
+sudo apt install ./pynextcloud-sync_0.1.47_all.deb
 ```
 
 Durante uma atualização interativa iniciada com `sudo apt install`, o pacote solicita que uma instância aberta do PyNextCloud Sync seja encerrada normalmente, aguarda a sincronização atual terminar e reinicia o aplicativo atualizado na mesma sessão gráfica. O processo de sincronização nunca é encerrado à força. Atualizações automáticas ou instalações sem uma sessão gráfica identificável deixam o controle do processo para o usuário ou administrador do sistema.
@@ -142,8 +142,8 @@ sudo apt install \
 Depois, extraia e execute:
 
 ```bash
-unzip PyNextCloud-Sync-0.1.46.zip
-cd PyNextCloud-Sync-0.1.46
+unzip PyNextCloud-Sync-0.1.47.zip
+cd PyNextCloud-Sync-0.1.47
 ./run.sh
 ```
 
@@ -186,7 +186,9 @@ A sincronização é bloqueada quando:
 - o banco de estado do `nextcloudcmd` desaparece inesperadamente;
 - somem pelo menos 10 arquivos ou 20% da base anterior, conforme os limites configuráveis.
 
-Na revisão de segurança, o usuário pode restaurar o conteúdo a partir do Nextcloud, manter tudo pausado ou aprovar intencionalmente aquelas exclusões uma única vez. Uma notificação urgente do GNOME chama atenção para o bloqueio, e a ação **Revisar agora** abre diretamente a confirmação. Os limites ficam em **Configurações → Avançado → Trava de segurança contra exclusões**. Pasta vazia, ausente, substituída ou ilegível sempre exige revisão, independentemente desses limites.
+A revisão de segurança apresenta todos os caminhos afetados, permite navegar pelas pastas e definir ações individuais ou em lote, com painel de detalhes recolhível. As exclusões detectadas são propostas por padrão; é necessário clicar explicitamente em **Aplicar decisões** após uma contagem regressiva de cinco segundos. Selecionar um arquivo para consultar seus detalhes não o seleciona para uma ação em lote. O botão permanece bloqueado quando há pendências.
+
+Os arquivos selecionados para recuperação são baixados por WebDAV autenticado, somente para leitura, em uma área protegida, sem sobrescrever um arquivo local que tenha reaparecido. O aplicativo revalida os caminhos exatos da revisão antes e depois de restaurar, e então delega a reconciliação ao motor oficial `nextcloudcmd`. Um marcador persistente mantém as ausências pendentes bloqueadas após uma recuperação interrompida, mesmo abaixo dos limites usuais. Pasta ausente, substituída ou banco de sincronização ausente continuam exigindo recuperação protegida. Uma notificação urgente do GNOME chama atenção para o bloqueio, e a ação **Revisar agora** abre diretamente a confirmação. Os limites ficam em **Configurações → Avançado → Trava de segurança contra exclusões**. Pasta vazia, ausente, substituída ou ilegível sempre exige revisão, independentemente desses limites.
 
 Essa trava cobre deliberadamente as alterações locais antes que possam ser propagadas ao Nextcloud. Exclusões originadas no servidor ou em outro computador sincronizado continuam sendo aplicadas localmente pelo `nextcloudcmd` sem essa confirmação.
 
@@ -272,7 +274,7 @@ Contribuições são bem-vindas quando preservam o escopo enxuto, baixo consumo 
 
 ## Estado do projeto
 
-A versão `0.1.46` é uma versão de desenvolvimento destinada à avaliação. Teste primeiro com dados não críticos e mantenha sempre backups independentes dos arquivos importantes.
+A versão `0.1.47` é uma versão de desenvolvimento destinada à avaliação. Teste primeiro com dados não críticos e mantenha sempre backups independentes dos arquivos importantes.
 
 ---
 

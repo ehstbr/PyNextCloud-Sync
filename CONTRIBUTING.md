@@ -10,3 +10,16 @@ Before submitting a change:
 4. Keep all user-visible source strings in English and wrap them for gettext.
 5. Test synchronization behavior with the included fake `nextcloudcmd` before using a real account.
 
+
+## GitHub releases
+
+The GitHub Actions workflow runs the automated tests, compiles the translations,
+and builds the Debian package and source archive. A push to a branch named
+`release/<version>` publishes a release only after the build and tests pass,
+with that exact commit as the release target. Other branches run the build
+without publishing. The version in the branch name must match the application
+and `version.json`.
+
+Merge the release branch into `main` only after verifying the published release
+and its assets. This keeps the update manifest used by installed clients from
+announcing a mandatory update before its installable package is available.

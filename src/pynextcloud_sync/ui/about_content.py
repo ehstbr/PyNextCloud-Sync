@@ -31,6 +31,15 @@ def terms_text() -> str:
 def release_notes_markup() -> str:
     sections = [
         (
+            _("Version 0.1.47"),
+            [
+                _("Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel."),
+                _("Proposes detected deletions by default and requires an explicit confirmation after a five-second countdown."),
+                _("Restores selected missing files safely before synchronizing, and revalidates the exact reviewed deletion set against the safety baseline."),
+                _("Adds an automated GitHub Actions build and release workflow for the Debian package and source archive."),
+            ],
+        ),
+        (
             _("Version 0.1.46"),
             [
                 _("Restores the system tray menu icons on GNOME with AppIndicator."),

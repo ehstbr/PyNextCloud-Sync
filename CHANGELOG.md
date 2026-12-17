@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.47 — 2026-12-17
+
+- Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel.
+- Proposes detected deletions by default and requires an explicit confirmation after a five-second countdown.
+- Restores selected missing files safely before synchronizing, and revalidates the exact reviewed deletion set against the safety baseline.
+- Adds an automated GitHub Actions build and release workflow for the Debian package and source archive.
+
 ## 0.1.46 — 2026-11-23
 
 - Restores the system tray menu icons on GNOME with AppIndicator.

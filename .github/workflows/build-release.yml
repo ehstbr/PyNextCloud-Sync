@@ -1,0 +1,133 @@
+name: Build and release
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+      - 'codex/**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pynextcloud-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Tests and Debian build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build and GTK test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gettext python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 gir1.2-soup-3.0 gir1.2-secret-1 librsvg2-common adwaita-icon-theme xvfb xauth dbus-x11 zip unzip
+      - name: Validate the release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^VERSION = "\([^"]*\)"$/\1/p' src/pynextcloud_sync/__init__.py)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          /usr/bin/python3 -c 'import json, sys; assert json.load(open("version.json"))["version"] == sys.argv[1]' "$version"
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "release/$version" ]]
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Run unit and integration tests (including GTK under Xvfb)
+        run: |
+          export PATH="/usr/bin:/bin:$PATH"
+          export LANGUAGE=C LC_ALL=C.UTF-8 GTK_A11Y=none GSK_RENDERER=cairo
+          xvfb-run -a dbus-run-session -- bash tools/run-tests.sh
+      - name: Compile translations and build both packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for language in pt_BR es; do
+            msgfmt --check -o "locale/$language/LC_MESSAGES/pynextcloud-sync.mo" "po/$language.po"
+          done
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          bash packaging/build-deb.sh dist
+          bash packaging/build-source-zip.sh dist
+          /usr/bin/python3 tools/prepare-release.py dist
+      - name: Verify package metadata and installed files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          deb="dist/pynextcloud-sync_${VERSION}_all.deb"
+          [[ "$(dpkg-deb -f "$deb" Package)" == pynextcloud-sync ]]
+          [[ "$(dpkg-deb -f "$deb" Version)" == "$VERSION" ]]
+          [[ "$(dpkg-deb -f "$deb" Architecture)" == all ]]
+          package="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$package"
+          test -f "$package/usr/lib/python3/dist-packages/pynextcloud_sync/ui/safety_review.py"
+          test -f "$package/usr/lib/python3/dist-packages/pynextcloud_sync/core/safety_review.py"
+          test -x "$package/usr/bin/pynextcloud-sync"
+          unzip -tq "dist/PyNextCloud-Sync-$VERSION.zip"
+          dpkg-deb -I "$deb"
+      - name: Upload the tested release kit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pynextcloud-sync-${{ steps.version.outputs.version }}
+          path: |
+            dist/pynextcloud-sync_*_all.deb
+            dist/PyNextCloud-Sync-*.zip
+            dist/version-*.json
+            dist/PyNextCloud-Sync-*-Release.md
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish verified release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tested artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pynextcloud-sync-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish the release and its four assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" == "release/$VERSION" ]]
+          # Do not overwrite any prior tag, published release, or draft.
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "Tag $VERSION already exists; refusing to overwrite it."
+            exit 1
+          fi
+          deb="dist/pynextcloud-sync_${VERSION}_all.deb"
+          zip="dist/PyNextCloud-Sync-$VERSION.zip"
+          manifest="dist/version-$VERSION.json"
+          notes="dist/PyNextCloud-Sync-$VERSION-Release.md"
+          for file in "$deb" "$zip" "$manifest" "$notes"; do test -s "$file"; done
+          # Populate the draft completely before making the release public.
+          gh release create "$VERSION" "$deb" "$zip" "$manifest" "$notes" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "PyNextCloud Sync $VERSION" --notes-file "$notes" --draft
+          gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets,url
