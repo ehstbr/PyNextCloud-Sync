@@ -2,8 +2,8 @@
 
 ## 0.1.47 — 2026-12-17
 
-- Fixes the file details panel on small displays, keeping it opaque and preventing overlap with the file list.
-- Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel.
+- Simplifies the deletion review by removing the file details panel and keeping every decision in the file list.
+- Redesigns the deletion safety review with a file list, folder navigation, and batch and individual decisions.
 - Proposes detected deletions by default and requires an explicit confirmation after a five-second countdown.
 - Restores selected missing files safely before synchronizing, and revalidates the exact reviewed deletion set against the safety baseline.
 - Adds an automated GitHub Actions build and release workflow for the Debian package and source archive.

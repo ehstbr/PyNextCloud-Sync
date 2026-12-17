@@ -135,15 +135,11 @@ class _FolderItem(GObject.Object):
 class SafetyReviewWindow(Adw.ApplicationWindow):
     WIDTH = 1140
     HEIGHT = 800
-    DETAILS_WIDTH = 395
     SIDEBAR_WIDTH = 228
     ACTION_WIDTH = 232
     FOLDER_WIDTH = 125
     WINDOW_MARGIN = 32
-    PANEL_GAP = 14
-    # A small monitor should never force the details over the file rows.
-    THREE_COLUMN_MIN = 1200
-    TWO_COLUMN_MIN = 900
+    COLUMN_GAP = 14
 
     def __init__(
         self, application, alert: SafetyAlert, *, parent: Gtk.Window | None,
@@ -156,18 +152,10 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._busy = False
         self._disposed = False
         self._timer = 0
-        self._details_open = False
-        self._compact_paths = False
-        self._compact_details_height = False
-        self._expanded_for_details = False
-        self._surface_layout_handler = 0
-        self._layout_surface = None
-        self._previous_size = (self.WIDTH, self.HEIGHT)
         self._folder = None
         self._query = ""
         self._pending_only = False
         self._updating_checks = False
-        self._detail_source = 0
         self._bound_rows = set()
         self.set_default_size(self.WIDTH, self.HEIGHT)
         self.set_resizable(True)
@@ -187,14 +175,12 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
             .review-banner, .review-card { background: @card_bg_color; border-radius: 11px; }
             .review-banner { padding: 15px 17px; }
             .review-card { border: 1px solid alpha(@window_fg_color,.10); }
-            .review-sidebar, .review-details { padding: 12px; }
-            .review-details { background: mix(@window_bg_color, @window_fg_color, .06); border: 1px solid alpha(@window_fg_color,.12); border-radius: 11px; padding: 15px; }
+            .review-sidebar { padding: 12px; }
             .review-header { background: alpha(@window_fg_color,.045); padding: 5px 12px;
                 border-bottom: 1px solid alpha(@window_fg_color,.10); }
             .review-file { padding: 3px 12px; min-height: 37px; }
             .review-files, .review-folders { background: transparent; }
             .review-files row { padding: 0; border-bottom: 1px solid alpha(@window_fg_color,.08); }
-            .review-files row:selected { background: alpha(@accent_color,.19); }
             .review-file.review-checked { background: alpha(@accent_color,.08); }
             .review-file menubutton button { min-height: 24px; padding: 3px 9px; }
             .review-folders row { padding: 0; border-radius: 7px; }
@@ -204,9 +190,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
             .review-pending { color: @warning_color; }
             .review-status { border-radius: 20px; padding: 6px 10px; background: alpha(@warning_color,.13); color: @warning_color; }
             .review-summary { font-weight: 600; }
-            .review-detail-choice { padding: 8px; border-radius: 7px; background: alpha(@window_fg_color,.04); }
-            .review-details.review-detail-compact { padding: 12px; }
-            .review-detail-compact .review-detail-choice { padding: 5px; }
             .review-apply { min-height: 34px; }
             .review-apply:disabled { background-color: alpha(@window_fg_color,.10); color: alpha(@window_fg_color,.54); }
             .review-popover-choice { padding: 7px; }
@@ -239,9 +222,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._folders.splice(0, 0, self._folder_items)
         self._filter = Gtk.CustomFilter.new(self._matches)
         self._visible = Gtk.FilterListModel(model=self._files, filter=self._filter)
-        self._file_selection = Gtk.SingleSelection(
-            model=self._visible, autoselect=True, can_unselect=True,
-        )
         self._folder_selection = Gtk.SingleSelection(model=self._folders, autoselect=True)
 
     def _matches(self, item):
@@ -281,11 +261,9 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._error.set_visible(False)
         body.append(self._error)
 
-        self._outer = _h(spacing=self.PANEL_GAP)
+        self._outer = _h(spacing=self.COLUMN_GAP)
         self._outer.set_vexpand(True)
         self._outer.set_valign(Gtk.Align.FILL)
-        # Docked siblings are measured together; no translucent overlay or
-        # hidden row controls can end up beneath the details panel.
         self._workspace = self._outer
         body.append(self._workspace)
         self._sidebar = _fixed(_v(_label(_("Locations"), classes=("heading",)), spacing=8), self.SIDEBAR_WIDTH)
@@ -316,28 +294,7 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._folder_count = _label(classes=("dim-label", "caption"))
         headings = _v(self._crumb, _h(self._title, self._folder_count))
         headings.set_hexpand(True)
-        self._show_details = Gtk.Button(
-            child=_h(_icon("go-previous-symbolic"), _label(_("Details")), spacing=6),
-            tooltip_text=_("Open file details"),
-        )
-        self._show_details.connect("clicked", lambda *_: self._toggle_details(True))
-        self._center.append(_h(headings, self._show_details, spacing=14))
-        # On compact displays the folder selector takes the place of the
-        # full sidebar while the details are open.
-        self._compact_folders = Gtk.DropDown.new_from_strings([item.display for item in self._folder_items])
-        compact_factory = Gtk.SignalListItemFactory()
-        compact_factory.connect("setup", lambda _, li: li.set_child(_label(ellipsize=True, expand=True)))
-        def bind_compact_folder(_, li):
-            label = li.get_child()
-            label.set_text(li.get_item().get_string())
-            label.set_tooltip_text(label.get_text())
-        compact_factory.connect("bind", bind_compact_folder)
-        self._compact_folders.set_factory(compact_factory)
-        self._compact_folders.set_hexpand(True)
-        self._compact_folders.set_tooltip_text(_("Locations"))
-        self._compact_folders.set_visible(False)
-        self._compact_folders.connect("notify::selected", self._compact_folder_changed)
-        self._center.append(self._compact_folders)
+        self._center.append(headings)
 
         self._search = Gtk.SearchEntry(placeholder_text=_("Search files"), hexpand=True)
         self._search.set_size_request(180, -1)
@@ -378,20 +335,18 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         factory.connect("setup", self._file_setup)
         factory.connect("bind", self._file_bind)
         factory.connect("unbind", self._file_unbind)
-        self._file_view = Gtk.ListView(model=self._file_selection, factory=factory)
+        # Checkboxes are the only batch-selection mechanism. The separate
+        # inspection selection is unnecessary without a details pane.
+        self._file_view = Gtk.ListView(model=Gtk.NoSelection(model=self._visible), factory=factory)
         self._file_view.set_single_click_activate(False)
         self._file_view.add_css_class("review-files")
-        self._file_selection.connect("notify::selected-item", lambda *_: self._schedule_detail())
         self._table.append(_scroll(self._file_view))
         self._center.append(self._table)
         self._empty = _label(_("No files match the current filter."), classes=("dim-label",), wrap=True)
         self._center.append(self._empty)
-        self._helper = _label(_("Select a file to inspect it. Check multiple files to set their actions together."),
+        self._helper = _label(_("Use the menu on each file to choose its action. Check multiple files to set their actions together."),
                                classes=("dim-label", "caption"), wrap=True)
         self._center.append(self._helper)
-        self._create_panel()
-        self._details.set_visible(False)
-        self._outer.append(self._details)
         page.append(body)
         page.append(self._build_footer())
         self.set_content(page)
@@ -428,12 +383,7 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         cb = _fixed(Gtk.CheckButton(), 25)
         icon = _icon("review-application-x-generic", 30)
         name = _label(expand=True, ellipsize=True)
-        folder_caption = _label(classes=("dim-label", "caption"), ellipsize=True)
-        folder_caption.set_visible(False)
-        name_box = _v(name, folder_caption, spacing=2)
-        name_box.set_hexpand(True)
-        name_box.set_valign(Gtk.Align.CENTER)
-        fbox = _h(icon, name_box, spacing=10)
+        fbox = _h(icon, name, spacing=10)
         fbox.set_hexpand(True)
         folder = _fixed(_label(classes=("dim-label",), ellipsize=True), self.FOLDER_WIDTH)
         action = Gtk.MenuButton(valign=Gtk.Align.CENTER)
@@ -448,7 +398,7 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         row = _h(cb, fbox, folder, action, spacing=8)
         row.add_css_class("review-file")
         li.set_child(row)
-        li._parts = cb, icon, name, folder, action, leading, action_text, folder_caption
+        li._parts = cb, icon, name, folder, action, leading, action_text
         li._ids = []
         li._binding = False
 
@@ -461,7 +411,7 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
     def _file_bind(self, _factory, li):
         self._bound_rows.add(li)
         item = li.get_item()
-        cb, icon, name, folder, action, leading, action_text, folder_caption = li._parts
+        cb, icon, name, folder, action, leading, action_text = li._parts
         li._binding = True
         cb.set_active(item.checked)
         li._binding = False
@@ -470,8 +420,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         name.set_tooltip_text(item.path)
         folder.set_text(item.display_folder)
         folder.set_tooltip_text(item.folder)
-        folder_caption.set_text(item.display_folder)
-        folder_caption.set_tooltip_text(item.folder)
         self._update_row_paths(li)
 
         def refresh_action(obj, *_):
@@ -534,22 +482,14 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._pending_only = False
         self._clear_checks()
         self._filter.changed(Gtk.FilterChange.DIFFERENT)
-        self._compact_folders.set_selected(self._folder_selection.get_selected())
         self._update_path_columns()
         self._refresh()
-        self._schedule_detail()
-
-    def _compact_folder_changed(self, dropdown, _param):
-        selected = dropdown.get_selected()
-        if selected != self._folder_selection.get_selected():
-            self._folder_selection.set_selected(selected)
 
     def _update_row_paths(self, row):
-        row._parts[3].set_visible(self._folder is None and not self._compact_paths)
-        row._parts[7].set_visible(self._folder is None and self._compact_paths)
+        row._parts[3].set_visible(self._folder is None)
 
     def _update_path_columns(self):
-        self._folder_heading.set_visible(self._folder is None and not self._compact_paths)
+        self._folder_heading.set_visible(self._folder is None)
         for row in self._bound_rows:
             self._update_row_paths(row)
 
@@ -565,7 +505,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._clear_checks()
         self._filter.changed(Gtk.FilterChange.DIFFERENT)
         self._refresh()
-        self._schedule_detail()
 
     def _clear_checks(self):
         self._updating_checks = True
@@ -609,7 +548,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
             self._refilter()
         else:
             self._refresh()
-        self._schedule_detail()
 
     def _refresh_selection(self):
         visible = set(self._visible_paths())
@@ -664,148 +602,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
     @staticmethod
     def _pending_text(count):
         return _("1 pending item") if count == 1 else _("{count} pending").format(count=count)
-
-    def _create_panel(self):
-        self._details = _fixed(_v(spacing=10), self.DETAILS_WIDTH)
-        self._details.set_hexpand(False)
-        self._details.set_vexpand(True)
-        self._details.add_css_class("review-details")
-        self._hide_details = Gtk.Button(icon_name="pynextcloud-sync-go-next-symbolic",
-                                        tooltip_text=_("Collapse file details"))
-        self._hide_details.connect("clicked", lambda *_: self._toggle_details(False))
-        self._details.append(_h(_label(_("File Details"), classes=("heading",), expand=True),
-                                self._hide_details))
-        self._detail_box = _v(spacing=10)
-        self._details.append(_scroll(self._detail_box))
-
-    def _schedule_detail(self):
-        if self._details_open and not self._detail_source and not self._disposed:
-            self._detail_source = GLib.idle_add(self._rebuild_detail)
-
-    def _rebuild_detail(self):
-        self._detail_source = 0
-        if self._disposed or not self._details_open:
-            return GLib.SOURCE_REMOVE
-        while child := self._detail_box.get_first_child():
-            self._detail_box.remove(child)
-        item = self._file_selection.get_selected_item()
-        if not item:
-            self._detail_box.append(_label(_("Select a file to view its details."), classes=("dim-label",), wrap=True))
-            return GLib.SOURCE_REMOVE
-        self._details_file_icon = _icon(item.icon_name, 36 if self._compact_details_height else 48)
-        self._detail_box.append(_h(self._details_file_icon, _label(item.name, classes=("heading",), wrap=True, expand=True), spacing=11))
-        path = _label("/" + (item.folder + "/" if item.folder else ""), classes=("dim-label", "caption"), wrap=True)
-        path.set_selectable(True)
-        self._detail_box.append(_v(_label(_("Location"), classes=("dim-label", "caption")), path, spacing=4))
-        states = _v(
-            _h(_icon("computer-symbolic"), _label(_("Local Folder"), expand=True), _label(_("Missing"), classes=("review-pending",))),
-            _h(_icon("network-server-symbolic"), _label("Nextcloud", expand=True), _label(_("Not Verified"), classes=("dim-label",))),
-            spacing=6 if self._compact_details_height else 9,
-        )
-        states.add_css_class("review-detail-choice")
-        self._detail_box.append(states)
-        self._detail_box.append(Gtk.Separator())
-        self._detail_box.append(_label(_("What should happen to this file?"), classes=("heading",)))
-        first = None
-        for choice in (ReviewAction.RESTORE, ReviewAction.DELETE, ReviewAction.PENDING):
-            cb = Gtk.CheckButton()
-            if first is None:
-                first = cb
-            else:
-                cb.set_group(first)
-            cb.set_active(item.action == choice.value)
-            text = _v(_label(_action_title(choice), classes=("heading", _ACTION_CLASSES[choice]), wrap=True),
-                      _label(_action_description(choice), classes=("dim-label", "caption"), wrap=True), spacing=3)
-            text.set_hexpand(True)
-            cb.set_child(_h(_icon(_ACTION_ICONS[choice]), text))
-            cb.set_hexpand(True)
-            cb.add_css_class("review-detail-choice")
-            cb.connect("toggled", lambda b, c=choice, p=item.path:
-                       self._assign((p,), c) if b.get_active() and self.session.actions[p] != c else None)
-            self._detail_box.append(cb)
-        return GLib.SOURCE_REMOVE
-
-    def _monitor_width(self):
-        surface = self.get_surface()
-        monitor = self.get_display().get_monitor_at_surface(surface) if surface else None
-        return monitor.get_geometry().width if monitor else self.WIDTH
-
-    def _configure_details_layout(self, width, height=None):
-        """Choose measured, non-overlapping columns for the allocated width.
-
-        Keep three panes on desktops, two with a folder selector on compact
-        screens, and only the file detail on very narrow windows. No overlay
-        is used. The list model, selection, scroll controls and countdown
-        remain alive even when a pane is temporarily hidden.
-        """
-        compact_height = (height if height is not None else self.get_height()) < 750
-        self._compact_details_height = compact_height
-        if compact_height:
-            self._details.add_css_class("review-detail-compact")
-        else:
-            self._details.remove_css_class("review-detail-compact")
-        self._details.set_spacing(6 if compact_height else 10)
-        self._detail_box.set_spacing(6 if compact_height else 10)
-        if hasattr(self, "_details_file_icon"):
-            self._details_file_icon.set_pixel_size(36 if compact_height else 48)
-        show_sidebar = not self._details_open or width >= self.THREE_COLUMN_MIN
-        show_list = not self._details_open or width >= self.TWO_COLUMN_MIN
-        if not self._details_open:
-            panel_width = self.DETAILS_WIDTH
-            compact_paths = False
-        elif not show_list:
-            panel_width = 280
-            compact_paths = True
-        elif show_sidebar:
-            # Reserve a readable list first, then use the remaining width
-            # for details (up to the regular panel width).
-            panel_width = min(self.DETAILS_WIDTH, max(
-                320, width - 36 - self.PANEL_GAP * 2 - self.SIDEBAR_WIDTH - 690
-            ))
-            compact_paths = width - 36 - self.PANEL_GAP * 2 - self.SIDEBAR_WIDTH - panel_width < 780
-        else:
-            panel_width = min(350, max(300, width - 36 - self.PANEL_GAP - 520))
-            compact_paths = True
-        self._sidebar.set_visible(show_sidebar)
-        self._center.set_visible(show_list)
-        self._compact_folders.set_visible(show_list and not show_sidebar)
-        self._details.set_hexpand(not show_list)
-        self._details.set_size_request(panel_width, -1)
-        if self._compact_paths != compact_paths:
-            self._compact_paths = compact_paths
-            self._update_path_columns()
-
-    def _surface_layout(self, _surface, width, height):
-        if self._details_open and not self._disposed:
-            self._configure_details_layout(width, height)
-
-    def _toggle_details(self, open_panel):
-        if self._details_open == open_panel or self._busy:
-            return
-        self._details_open = open_panel
-        self._show_details.set_visible(not open_panel)
-        if open_panel:
-            surface = self.get_surface()
-            self._previous_size = (surface.get_width(), surface.get_height()) if surface else self.get_default_size()
-            available = max(650, self._monitor_width() - self.WINDOW_MARGIN)
-            target = self._previous_size[0] if self.is_maximized() else min(
-                available, self._previous_size[0] + self.DETAILS_WIDTH + self.PANEL_GAP
-            )
-            self._expanded_for_details = not self.is_maximized() and target != self._previous_size[0]
-            self._configure_details_layout(target, self._previous_size[1])
-            self._details.set_visible(True)
-            if self._expanded_for_details:
-                self.set_default_size(target, self._previous_size[1])
-            self._rebuild_detail()
-        else:
-            self._details.set_visible(False)
-            self._configure_details_layout(self._previous_size[0])
-            if self._expanded_for_details and not self.is_maximized():
-                self.set_default_size(
-                    min(self._previous_size[0], max(650, self._monitor_width() - self.WINDOW_MARGIN)),
-                    self._previous_size[1],
-                )
-            self._expanded_for_details = False
 
     def _build_footer(self):
         footer = _v(spacing=10)
@@ -865,15 +661,11 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         monitor = self.get_display().get_monitor_at_surface(surface) if surface else None
         if monitor:
             geometry = monitor.get_geometry()
-            self.set_default_size(min(self.WIDTH, max(650, geometry.width-32)),
+            self.set_default_size(min(self.WIDTH, max(650, geometry.width-self.WINDOW_MARGIN)),
                                   min(self.HEIGHT, max(420, geometry.height-76)))
         self._refresh_apply()
         self._stop_timer()
         self._timer = GLib.timeout_add(100, self._tick)
-        self._disconnect_surface_layout()
-        if surface:
-            self._layout_surface = surface
-            self._surface_layout_handler = surface.connect("layout", self._surface_layout)
 
     def _tick(self):
         self._refresh_apply()
@@ -887,15 +679,8 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
             GLib.source_remove(self._timer)
             self._timer = 0
 
-    def _disconnect_surface_layout(self):
-        if self._layout_surface and self._surface_layout_handler:
-            self._layout_surface.disconnect(self._surface_layout_handler)
-        self._layout_surface = None
-        self._surface_layout_handler = 0
-
     def _unmapped(self, *_):
         self._stop_timer()
-        self._disconnect_surface_layout()
 
     def _apply_clicked(self, *_):
         if self._busy or self._disposed or not self.session.ready or not self.get_mapped():
@@ -920,10 +705,6 @@ class SafetyReviewWindow(Adw.ApplicationWindow):
         self._disposed = True
         self._busy = False
         self._stop_timer()
-        self._disconnect_surface_layout()
-        if self._detail_source:
-            GLib.source_remove(self._detail_source)
-            self._detail_source = 0
         Gtk.StyleContext.remove_provider_for_display(self.get_display(), self._style)
 
     def _close_requested(self, *_):

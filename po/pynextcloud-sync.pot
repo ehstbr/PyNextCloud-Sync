@@ -619,11 +619,11 @@ msgid "Version 0.1.47"
 msgstr ""
 
 #: src/pynextcloud_sync/ui/about_content.py:36
-msgid "Fixes the file details panel on small displays, keeping it opaque and preventing overlap with the file list."
+msgid "Simplifies the deletion review by removing the file details panel and keeping every decision in the file list."
 msgstr ""
 
 #: src/pynextcloud_sync/ui/about_content.py:36
-msgid "Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel."
+msgid "Redesigns the deletion safety review with a file list, folder navigation, and batch and individual decisions."
 msgstr ""
 
 #: src/pynextcloud_sync/ui/about_content.py:37
@@ -2184,14 +2184,6 @@ msgid_plural "{count} affected folders"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pynextcloud_sync/ui/safety_review.py:307
-msgid "Details"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:308
-msgid "Open file details"
-msgstr ""
-
 #: src/pynextcloud_sync/ui/safety_review.py:313
 msgid "Search files"
 msgstr ""
@@ -2233,7 +2225,7 @@ msgid "No files match the current filter."
 msgstr ""
 
 #: src/pynextcloud_sync/ui/safety_review.py:360
-msgid "Select a file to inspect it. Check multiple files to set their actions together."
+msgid "Use the menu on each file to choose its action. Check multiple files to set their actions together."
 msgstr ""
 
 #: src/pynextcloud_sync/ui/safety_review.py:409
@@ -2290,34 +2282,6 @@ msgstr ""
 #: src/pynextcloud_sync/ui/safety_review.py:615
 #, python-brace-format
 msgid "{count} pending"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:623
-msgid "Collapse file details"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:625
-msgid "File Details"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:642
-msgid "Select a file to view its details."
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:647
-msgid "Location"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:649
-msgid "Missing"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:650
-msgid "Not Verified"
-msgstr ""
-
-#: src/pynextcloud_sync/ui/safety_review.py:656
-msgid "What should happen to this file?"
 msgstr ""
 
 #: src/pynextcloud_sync/ui/safety_review.py:731

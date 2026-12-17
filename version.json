@@ -2,11 +2,11 @@
   "schema_version": 1,
   "version": "0.1.47",
   "mandatory": true,
-  "released_at": "2026-12-17T12:38:01Z",
-  "summary": "Introduces the redesigned deletion review and safer, per-file recovery decisions. The refreshed 0.1.47 build fixes the details panel on smaller screens.",
+  "released_at": "2026-12-17T12:48:51Z",
+  "summary": "Introduces the redesigned deletion review and safer, per-file recovery decisions. The refreshed 0.1.47 build simplifies the review by removing the file details panel.",
   "changelog": [
-    "Fixes the file details panel on small displays, keeping it opaque and preventing overlap with the file list.",
-    "Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel.",
+    "Simplifies the deletion review by removing the file details panel and keeping every decision in the file list.",
+    "Redesigns the deletion safety review with a file list, folder navigation, and batch and individual decisions.",
     "Proposes detected deletions by default and requires an explicit confirmation after a five-second countdown.",
     "Restores selected missing files safely before synchronizing, and revalidates the exact reviewed deletion set against the safety baseline.",
     "Adds an automated GitHub Actions build and release workflow for the Debian package and source archive."

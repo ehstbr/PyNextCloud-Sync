@@ -33,8 +33,8 @@ def release_notes_markup() -> str:
         (
             _("Version 0.1.47"),
             [
-                _("Fixes the file details panel on small displays, keeping it opaque and preventing overlap with the file list."),
-                _("Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel."),
+                _("Simplifies the deletion review by removing the file details panel and keeping every decision in the file list."),
+                _("Redesigns the deletion safety review with a file list, folder navigation, and batch and individual decisions."),
                 _("Proposes detected deletions by default and requires an explicit confirmation after a five-second countdown."),
                 _("Restores selected missing files safely before synchronizing, and revalidates the exact reviewed deletion set against the safety baseline."),
                 _("Adds an automated GitHub Actions build and release workflow for the Debian package and source archive."),
