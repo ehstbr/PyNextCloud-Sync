@@ -23,3 +23,11 @@ and `version.json`.
 Merge the release branch into `main` only after verifying the published release
 and its assets. This keeps the update manifest used by installed clients from
 announcing a mandatory update before its installable package is available.
+
+An intentional hotfix keeping an already-published version requires a direct
+child of the tagged release commit with the commit subject
+`Reissue <version> from <full prior commit SHA>: <reason>`.
+The workflow verifies that tag before replacing the four release assets, checks
+their digests, and moves the tag with a lease. All other attempts to overwrite
+a release are refused. Keep the previous build artifact available for rollback.
+Clients already on that version must reinstall the refreshed package manually.

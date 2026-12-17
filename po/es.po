@@ -620,6 +620,10 @@ msgid "Version 0.1.47"
 msgstr "Versión 0.1.47"
 
 #: src/pynextcloud_sync/ui/about_content.py:36
+msgid "Fixes the file details panel on small displays, keeping it opaque and preventing overlap with the file list."
+msgstr "Corrige el panel de detalles de archivos en pantallas pequeñas, mantiene el fondo opaco y evita que se superponga a la lista de archivos."
+
+#: src/pynextcloud_sync/ui/about_content.py:36
 msgid "Redesigns the deletion safety review with a file list, folder navigation, batch and individual decisions, and a collapsible details panel."
 msgstr "Rediseña la revisión de eliminaciones con lista de archivos, navegación por carpetas, acciones individuales y por lotes y panel de detalles plegable."
 
